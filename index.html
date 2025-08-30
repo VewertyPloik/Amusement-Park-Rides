@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Amusement Park Rides</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: sans-serif; }
+  canvas { display: block; }
+
+  #homeScreen {
+    position: absolute; top:0; left:0; right:0; bottom:0;
+    background-color: rgba(0,0,0,0.8);
+    color: white;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 10;
+  }
+  #homeScreen h1 { margin-bottom: 20px; }
+  .rideBtn {
+    padding: 15px 30px; margin: 10px; font-size: 18px; cursor: pointer;
+    background-color: #444; border: none; border-radius: 8px; color: white;
+  }
+  .rideBtn:hover { background-color: #666; }
+
+  #endPopup {
+    position: absolute; top:50%; left:50%; transform: translate(-50%, -50%);
+    background-color: rgba(0,0,0,0.9); color: white; padding: 30px;
+    border-radius: 12px; display: none; flex-direction: column; align-items: center;
+    z-index: 20;
+  }
+  #endPopup button {
+    margin: 10px; padding: 10px 20px; font-size: 16px;
+    border-radius: 8px; border: none; cursor: pointer;
+    background-color: #444; color: white;
+  }
+  #endPopup button:hover { background-color: #666; }
+
+  #rideTimer {
+    position: absolute; top: 10px; left: 10px;
+    color: white; font-size: 20px; z-index: 30;
+    background: rgba(0,0,0,0.5); padding: 5px 10px; border-radius: 6px;
+  }
+</style>
+</head>
+<body>
+
+<div id="homeScreen">
+  <h1>Select a Ride</h1>
+  <button class="rideBtn" onclick="startRide('pirate')">Pirate Ship</button>
+  <button class="rideBtn" onclick="startRide('ride2')">Himalaya</button>
+  <button class="rideBtn" onclick="startRide('ride3')">Kiddie Coaster</button>
+  <button class="rideBtn" onclick="startRide('ride4')">Tall Drop</button>
+  <button class="rideBtn" onclick="startRide('ride5')">Sky Coaster</button>
+</div>
+
+<div id="endPopup">
+  <h2>Ride Finished!</h2>
+  <button onclick="startRide(currentRide)">Ride Again</button>
+  <button onclick="showHome()">Home</button>
+</div>
+
+<div id="rideTimer"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+<script>
+// === Scene setup ===
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 2, 5);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Lighting
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(5,10,5);
+scene.add(dirLight);
+
+// Ground
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(100,100),
+    new THREE.MeshStandardMaterial({color:0x228B22}));
+ground.rotation.x = -Math.PI/2;
+scene.add(ground);
+
+// Trees
+function addTree(x,z,height=8){
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.3,height/3),
+        new THREE.MeshStandardMaterial({color:0x8B4513}));
+    trunk.position.set(x,height/6,z);
+    const leaves = new THREE.Mesh(new THREE.ConeGeometry(1.5,height/2,8),
+        new THREE.MeshStandardMaterial({color:0x006400}));
+    leaves.position.set(x,height/2+0.5,z);
+    scene.add(trunk); scene.add(leaves);
+}
+const treePositions = [[-20,-20],[-20,20],[20,-20],[20,20],[-15,0],[15,0],[0,-15],[0,15]];
+treePositions.forEach(pos=>addTree(pos[0],pos[1],8));
+
+// === Ride Timer ===
+const rideTimer = document.getElementById('rideTimer');
+let rideStartTime = 0;
+let rideDuration = 30;
+
+// === Rides ===
+let currentRide = '';
+let rideActive = false;
+
+// Pirate Ship
+let pivot, ship, seats, playerSeat, swingAngle=0, swingSpeed=0.02;
+function createPirateShip() {
+    pivot = new THREE.Object3D();
+    ship = new THREE.Mesh(new THREE.BoxGeometry(12,2,16), new THREE.MeshStandardMaterial({color:0x8B4513}));
+    ship.position.y=3;
+    pivot.add(ship);
+    scene.add(pivot);
+
+    seats = [];
+    const seatRows=4, seatCols=4, seatSpacingX=3, seatSpacingZ=3;
+    for(let i=0;i<seatCols;i++){
+        for(let j=0;j<seatRows;j++){
+            const seatBase=new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1), new THREE.MeshStandardMaterial({color:0xff4444}));
+            const seatBack=new THREE.Mesh(new THREE.BoxGeometry(1,1,0.2), new THREE.MeshStandardMaterial({color:0xff0000}));
+            seatBack.position.set(0,0.75,-0.4);
+            seatBase.add(seatBack);
+            seatBase.position.set(-4.5+i*seatSpacingX,1,-6+j*seatSpacingZ);
+            seatBase.rotation.y=Math.PI/2;
+            ship.add(seatBase);
+            seats.push(seatBase);
+        }
+    }
+    playerSeat = seats[0];
+}
+
+// Himalaya
+let himalayaPivot, himalayaCarts=[], himalayaSpeed=0.02, himalayaMaxSpeed=0.05;
+function createHimalaya(){
+    himalayaPivot = new THREE.Object3D();
+    scene.add(himalayaPivot);
+
+    const trackPoints=[];
+    const segments=100;
+    const radius=8;
+    for(let i=0;i<=segments;i++){
+        const theta=(i/segments)*Math.PI*2;
+        const y=(Math.sin(theta*2)+1)*0.5;
+        const x=Math.cos(theta)*radius;
+        const z=Math.sin(theta)*radius;
+        trackPoints.push(new THREE.Vector3(x,y,z));
+    }
+    const trackCurve=new THREE.CatmullRomCurve3(trackPoints,true);
+    const trackGeometry=new THREE.TubeGeometry(trackCurve,200,0.2,8,true);
+    const trackMaterial=new THREE.MeshStandardMaterial({color:0x000000});
+    himalayaPivot.add(new THREE.Mesh(trackGeometry,trackMaterial));
+
+    trackPoints.forEach(p=>{
+        const support=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,p.y,6),
+            new THREE.MeshStandardMaterial({color:0x87cefa}));
+        support.position.set(p.x,p.y/2,p.z);
+        himalayaPivot.add(support);
+    });
+
+    himalayaCarts=[];
+    for(let i=0;i<6;i++){
+        const cart=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.8,1),new THREE.MeshStandardMaterial({color:0x1E90FF}));
+        cart.position.copy(trackCurve.getPoint(i/6));
+        himalayaPivot.add(cart);
+        himalayaCarts.push({mesh:cart, curvePos:i/6});
+    }
+}
+
+// Kiddie Coaster
+let coasterPivot, coasterCart;
+function createKiddieCoaster(){
+    coasterPivot = new THREE.Object3D();
+    scene.add(coasterPivot);
+
+    const trackPoints = [];
+    const segments = 200;
+    const radius = 10;
+    for(let i=0;i<=segments;i++){
+        const t = i/segments;
+        const angle = t * Math.PI * 2;
+        const y = Math.sin(angle*4)*1.5 + 2;
+        const x = Math.cos(angle)*radius + Math.sin(angle*3)*1;
+        const z = Math.sin(angle)*radius + Math.cos(angle*2)*1;
+        trackPoints.push(new THREE.Vector3(x,y,z));
+    }
+    const trackCurve = new THREE.CatmullRomCurve3(trackPoints,true);
+    const trackGeometry = new THREE.TubeGeometry(trackCurve, 400, 0.2, 8, true);
+    const trackMaterial = new THREE.MeshStandardMaterial({color:0xffa500});
+    coasterPivot.add(new THREE.Mesh(trackGeometry, trackMaterial));
+
+    trackPoints.forEach(p=>{
+        const support = new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,p.y,6),
+            new THREE.MeshStandardMaterial({color:0x8B4513}));
+        support.position.set(p.x,p.y/2,p.z);
+        coasterPivot.add(support);
+    });
+
+    coasterCart = {mesh: new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1), new THREE.MeshStandardMaterial({color:0xffffff})), curvePos:0};
+    coasterCart.mesh.position.copy(trackCurve.getPoint(0));
+    coasterPivot.add(coasterCart.mesh);
+}
+
+// Tall Drop
+let ride4Pivot, ride4Cart, ride4Height = 25, ride4Speed=0, ride4State='up';
+function createRide4(){
+    ride4Pivot = new THREE.Object3D();
+    scene.add(ride4Pivot);
+
+    const numSupports = 4;
+    for(let i=0;i<numSupports;i++){
+        const angle = (i/numSupports)*Math.PI*2;
+        const x = Math.cos(angle)*1;
+        const z = Math.sin(angle)*1;
+        const support = new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,ride4Height,8), new THREE.MeshStandardMaterial({color:0x888888}));
+        support.position.set(x,ride4Height/2,z);
+        ride4Pivot.add(support);
+    }
+
+    ride4Cart = new THREE.Object3D();
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1), new THREE.MeshStandardMaterial({color:0xFF0000}));
+    const back = new THREE.Mesh(new THREE.BoxGeometry(1,1,0.2), new THREE.MeshStandardMaterial({color:0x990000}));
+    back.position.set(0,0.75,-0.4);
+    seat.add(back);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1,0.2,0.1), new THREE.MeshStandardMaterial({color:0xFFFFFF}));
+    bar.position.set(0,0.5,0.4);
+    seat.add(bar);
+    ride4Cart.add(seat);
+    ride4Cart.position.y = 1;
+    ride4Pivot.add(ride4Cart);
+
+    ride4Speed = 0;
+    ride4State = 'up';
+}
+
+// Sky Coaster
+let ride5Pivot, ride5Cart, ride5Curve, ride5Speed=0.0008;
+function createRide5(){
+    ride5Pivot = new THREE.Object3D();
+    scene.add(ride5Pivot);
+
+    const trackPoints=[
+        new THREE.Vector3(-15,5,-15),
+        new THREE.Vector3(-12,7,-10),
+        new THREE.Vector3(-8,6,-5),
+        new THREE.Vector3(-3,8,0),
+        new THREE.Vector3(2,7,4),
+        new THREE.Vector3(6,5,8),
+        new THREE.Vector3(10,6,4),
+        new THREE.Vector3(12,7,0),
+        new THREE.Vector3(10,5,-5),
+        new THREE.Vector3(5,6,-10),
+        new THREE.Vector3(0,7,-12),
+        new THREE.Vector3(-5,5,-14),
+        new THREE.Vector3(-10,6,-12),
+        new THREE.Vector3(-15,5,-15)
+    ];
+
+    ride5Curve=new THREE.CatmullRomCurve3(trackPoints,false);
+    const trackGeometry=new THREE.TubeGeometry(ride5Curve,500,0.25,8,false);
+    const trackMesh=new THREE.Mesh(trackGeometry,new THREE.MeshStandardMaterial({color:0x00FF00}));
+    ride5Pivot.add(trackMesh);
+
+    trackPoints.forEach(p=>{
+        const support=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,p.y,6), new THREE.MeshStandardMaterial({color:0x555555}));
+        support.position.set(p.x,p.y/2,p.z);
+        ride5Pivot.add(support);
+    });
+
+    ride5Cart={mesh:new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1),new THREE.MeshStandardMaterial({color:0x006400})), curvePos:0};
+    ride5Cart.mesh.position.copy(ride5Curve.getPoint(0));
+    ride5Pivot.add(ride5Cart.mesh);
+}
+
+// === Animate ===
+function animatePirate(){
+    swingAngle+=swingSpeed;
+    pivot.rotation.z=Math.sin(swingAngle)*0.4;
+    camera.position.copy(playerSeat.getWorldPosition(new THREE.Vector3()));
+    camera.position.y+=0.6;
+    const seatForward=new THREE.Vector3(0,0,1).applyQuaternion(playerSeat.getWorldQuaternion(new THREE.Quaternion()));
+    camera.lookAt(camera.position.clone().add(seatForward));
+}
+
+function animateHimalaya(){
+    himalayaSpeed=Math.min(himalayaMaxSpeed,himalayaSpeed+0.00002);
+    const curve=himalayaPivot.children.find(c=>c.geometry instanceof THREE.TubeGeometry).geometry.parameters.path;
+    himalayaCarts.forEach(cart=>{
+        cart.curvePos+=himalayaSpeed/(2*Math.PI);
+        if(cart.curvePos>1) cart.curvePos-=1;
+        const point=new THREE.Vector3(), tangent=new THREE.Vector3();
+        curve.getPointAt(cart.curvePos,point);
+        curve.getTangentAt(cart.curvePos,tangent);
+        cart.mesh.position.copy(point);
+        const angle=Math.atan2(tangent.x,tangent.z);
+        cart.mesh.rotation.y=angle;
+    });
+    camera.position.copy(himalayaCarts[0].mesh.position);
+    camera.position.y+=0.6;
+    const forward=new THREE.Vector3();
+    curve.getTangentAt(himalayaCarts[0].curvePos,forward);
+    camera.lookAt(camera.position.clone().add(forward));
+}
+
+function animateKiddieCoaster(){
+    const curve = coasterPivot.children.find(c=>c.geometry instanceof THREE.TubeGeometry).geometry.parameters.path;
+    const coasterSpeed = 0.003;
+    coasterCart.curvePos += coasterSpeed;
+    if(coasterCart.curvePos>1) coasterCart.curvePos-=1;
+    const point=new THREE.Vector3(), tangent=new THREE.Vector3();
+    curve.getPointAt(coasterCart.curvePos, point);
+    curve.getTangentAt(coasterCart.curvePos, tangent);
+    coasterCart.mesh.position.copy(point);
+    camera.position.copy(point);
+    camera.position.y+=1.0;
+    camera.lookAt(camera.position.clone().add(tangent.clone().normalize()));
+}
+
+function animateRide4(){
+    if(ride4State==='up'){
+        ride4Cart.position.y += 0.03;
+        if(ride4Cart.position.y >= ride4Height){
+            ride4State='drop';
+            ride4Speed=0;
+        }
+    } else if(ride4State==='drop'){
+        ride4Speed += 0.1;
+        ride4Cart.position.y -= ride4Speed;
+        if(ride4Cart.position.y <= 1){
+            ride4Cart.position.y=1;
+            endRide();
+        }
+    }
+    camera.position.copy(ride4Cart.position);
+    camera.position.y+=0.3;
+    camera.position.z+=2;
+    camera.lookAt(ride4Cart.position.x, ride4Cart.position.y+0.5, ride4Cart.position.z+5);
+}
+
+function animateRide5(){
+    ride5Cart.curvePos+=ride5Speed;
+    if(ride5Cart.curvePos>1) ride5Cart.curvePos=0;
+    const point=new THREE.Vector3(), tangent=new THREE.Vector3();
+    ride5Curve.getPointAt(ride5Cart.curvePos,point);
+    ride5Curve.getTangentAt(ride5Cart.curvePos,tangent);
+    ride5Cart.mesh.position.copy(point);
+
+    camera.position.copy(point);
+    camera.position.y+=1.2;
+    camera.lookAt(camera.position.clone().add(tangent.clone().normalize()));
+}
+
+// Main Animate
+function animate(){
+    requestAnimationFrame(animate);
+
+    if(!rideActive) return;
+
+    const elapsed = Math.floor((Date.now() - rideStartTime)/1000);
+    const remaining = Math.max(0, rideDuration - elapsed);
+    rideTimer.innerText = `Time Left: ${remaining}s`;
+
+    if(remaining<=0) endRide();
+
+    if(currentRide==='pirate') animatePirate();
+    if(currentRide==='ride2') animateHimalaya();
+    if(currentRide==='ride3') animateKiddieCoaster();
+    if(currentRide==='ride4') animateRide4();
+    if(currentRide==='ride5') animateRide5();
+
+    renderer.render(scene,camera);
+}
+
+// Home & Ride management
+const homeScreen=document.getElementById('homeScreen');
+const endPopup=document.getElementById('endPopup');
+
+function showHome(){
+    homeScreen.style.display='flex';
+    endPopup.style.display='none';
+    rideActive=false;
+    rideTimer.innerText='';
+    if(pivot) scene.remove(pivot);
+    if(himalayaPivot) scene.remove(himalayaPivot);
+    if(coasterPivot) scene.remove(coasterPivot);
+    if(ride4Pivot) scene.remove(ride4Pivot);
+    if(ride5Pivot) scene.remove(ride5Pivot);
+}
+
+function startRide(ride){
+    homeScreen.style.display='none';
+    endPopup.style.display='none';
+    currentRide=ride;
+    rideActive=true;
+    rideStartTime = Date.now();
+
+    if(ride==='pirate') { createPirateShip(); rideDuration=20; }
+    if(ride==='ride2') { createHimalaya(); rideDuration=30; }
+    if(ride==='ride3') { createKiddieCoaster(); rideDuration=45; }
+    if(ride==='ride4') { createRide4(); rideDuration=15; }
+    if(ride==='ride5') { createRide5(); rideDuration=45; }
+}
+
+function endRide(){
+    rideActive=false;
+    endPopup.style.display='flex';
+    rideTimer.innerText='';
+    if(currentRide==='pirate' && pivot) scene.remove(pivot);
+    if(currentRide==='ride2' && himalayaPivot) scene.remove(himalayaPivot);
+    if(currentRide==='ride3' && coasterPivot) scene.remove(coasterPivot);
+    if(currentRide==='ride4' && ride4Pivot) scene.remove(ride4Pivot);
+    if(currentRide==='ride5' && ride5Pivot) scene.remove(ride5Pivot);
+}
+
+// Resize
+window.addEventListener('resize',()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
